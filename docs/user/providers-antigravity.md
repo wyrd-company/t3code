@@ -46,6 +46,17 @@ API keys are stored outside `settings.json`, and ambient `GEMINI_API_KEY` / Goog
 - **Global MCP servers**: Servers in `~/.gemini/config/mcp_config.json` are available in Antigravity threads. A new session gives its profile MCP servers up to 10 seconds to finish starting before the first turn. While that file lists servers, Antigravity does not write titles or commit messages, so T3 Code uses another provider for them when one is ready.
 - **Attachments**: Images go directly to the model; PDFs and text files load as documents; videos and other files pass a saved file path (supported videos go natively to Gemini models). Audio goes directly when your Antigravity version accepts audio input and the file is AAC, FLAC, MP3, M4A or MP4 audio, OGG, WAV, or WebM. Each audio file can be up to 20 MiB, and images, audio, and documents in one message share a 50 MiB limit. Audio that does not meet these limits passes a saved file path.
 
+## Use your own Antigravity home
+
+By default, T3 Code manages a separate home for each Antigravity instance and adds only your global skills, rules and MCP servers to it. To also use your own hooks, plugins and other configuration, or a different configuration per instance, set **Antigravity home path** in the instance settings. Use `~/.gemini` for your existing setup, or any other folder for a separate one.
+
+- Antigravity then reads its global configuration from that folder only. T3 Code does not add your `~/.gemini` configuration to a different folder.
+- T3 Code creates the folder if it does not exist, and does not change the configuration or permissions already there. It only sets the sign-in method and Google Cloud project in `antigravity-acp/settings.json`.
+- Permission rules in that folder also apply to your threads, so Antigravity can run what they allow without asking.
+- Sign-in and history are kept in the folder's `antigravity-acp` directory, apart from the terminal CLI's own sign-in in `antigravity-cli`. Sign in once from T3 Code after you set the path. Instances and editors that use the same folder share that sign-in, and signing out in T3 Code signs them out too.
+- Antigravity does not write titles or commit messages for this instance, so T3 Code uses another provider for them when one is ready.
+- Changing or clearing the path moves nothing. Existing threads continue in a new Antigravity session with their conversation history.
+
 ## Multiple accounts and removal
 
 Add a separate Antigravity instance in **Settings → Providers** for each Google account (runtimes are shared on disk).

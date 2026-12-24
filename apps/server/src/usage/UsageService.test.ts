@@ -1655,6 +1655,46 @@ describe("UsageService", () => {
     }),
   );
 
+  it.effect("reads Antigravity history from an allowed custom home and skips a denied one", () =>
+    Effect.gen(function* () {
+      const { settings, home } = yield* setup;
+      const historyIn = (name: string) =>
+        NodePath.join(home, name, "antigravity-acp", "conversations");
+      yield* Effect.promise(() => writeAntigravityStep(historyIn("own")));
+      yield* Effect.promise(() => writeAntigravityStep(historyIn("private")));
+      const instance = (name: string, usageAccess: "allowed" | "denied") => ({
+        driver: ProviderDriverKind.make("antigravity"),
+        usageAccess,
+        config: { homePath: NodePath.join(home, name) },
+      });
+      const configured = {
+        ...settings,
+        providerInstances: {
+          ...settings.providerInstances,
+          [ProviderInstanceId.make("antigravity-own")]: instance("own", "allowed"),
+          [ProviderInstanceId.make("antigravity-private")]: instance("private", "denied"),
+        },
+      };
+      yield* Effect.gen(function* () {
+        const summary = yield* (yield* UsageService.make).readSummary(WINDOW);
+        assert.deepEqual(
+          summary.buckets
+            .filter((bucket) => bucket.provider === "antigravity")
+            .map((bucket) => bucket.sourcePath),
+          [yield* Effect.promise(() => NodeFSP.realpath(historyIn("own")))],
+        );
+      }).pipe(
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-antigravity-home-test",
+            home,
+            settings: configured,
+          }),
+        ),
+      );
+    }),
+  );
+
   it.effect(
     "does not count a denied Antigravity instance's T3-managed profile beside an allowed one",
     () =>

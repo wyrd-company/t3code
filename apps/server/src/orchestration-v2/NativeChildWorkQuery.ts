@@ -5,14 +5,19 @@ import {
   type OrchestrationV2GetNativeChildWorkInput,
   type OrchestrationV2GetNativeChildWorkResult,
 } from "@t3tools/contracts/orchestrationV2";
+import { AntigravitySettings } from "@t3tools/contracts/settings";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
 import { resolveAntigravityInstanceDirectories } from "../provider/antigravityAuthSupport.ts";
+import { deriveProviderInstanceConfigMap } from "../provider/ProviderInstanceRegistryHydration.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
 /** Reads what a provider-native subagent's children did, on demand. Other providers stream real child sessions. */
@@ -28,11 +33,13 @@ export class NativeChildWorkQuery extends Context.Service<
   }
 >()("t3/orchestration-v2/NativeChildWorkQuery") {}
 
+const decodeAntigravitySettings = Schema.decodeUnknownOption(AntigravitySettings);
 const NO_CHILDREN: OrchestrationV2GetNativeChildWorkResult = { children: [] };
 
 const make = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const { stateDir } = yield* ServerConfig.ServerConfig;
+  const serverSettings = yield* ServerSettings.ServerSettingsService;
   const digest = yield* Digest.Digest;
   const path = yield* Path.Path;
 
@@ -93,9 +100,14 @@ const make = Effect.gen(function* () {
       if (!rootSessionId || providerThread?.providerInstanceId !== subagent.providerInstanceId) {
         return NO_CHILDREN;
       }
+      const instance = deriveProviderInstanceConfigMap(yield* serverSettings.getSettings)[
+        subagent.providerInstanceId
+      ];
+      const config = decodeAntigravitySettings(instance?.config ?? {});
       const directories = yield* resolveAntigravityInstanceDirectories(
         stateDir,
         subagent.providerInstanceId,
+        Option.isSome(config) ? config.value.homePath : "",
       ).pipe(Effect.provideService(Digest.Digest, digest), Effect.provideService(Path.Path, path));
       const { readAntigravityChildWork } = yield* loadProviderModule(
         () => import("../provider/acp/AntigravityChildWork.ts"),

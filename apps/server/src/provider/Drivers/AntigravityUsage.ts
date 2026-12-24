@@ -162,9 +162,8 @@ const make = Effect.gen(function* () {
     return [...canonical];
   });
 
-  const profileDirectory = (instanceId: ProviderInstanceId) =>
-    resolveAntigravityInstanceDirectories(host.paths.stateDir, instanceId).pipe(
-      Effect.map((directories) => directories.profile),
+  const instanceDirectories = (instanceId: ProviderInstanceId, homePath: string) =>
+    resolveAntigravityInstanceDirectories(host.paths.stateDir, instanceId, homePath).pipe(
       Effect.provideService(Digest.Digest, digest),
       Effect.provideService(Path.Path, path),
       Effect.mapError(
@@ -224,12 +223,13 @@ const make = Effect.gen(function* () {
     yield* ensureLoaded;
     const roots: Array<string> = [];
     for (const instance of instances) roots.push(...(yield* dataRoots(instance.environment)));
-    for (const { instanceId } of instances) {
-      roots.push(path.join(yield* profileDirectory(instanceId), "antigravity-acp"));
+    for (const { instanceId, config } of instances) {
+      const { profile } = yield* instanceDirectories(instanceId, config?.homePath ?? "");
+      roots.push(path.join(profile, "antigravity-acp"));
     }
     const unreadProfiles = new Set<string>();
     for (const instanceId of unreadInstanceIds)
-      unreadProfiles.add(yield* profileDirectory(instanceId));
+      unreadProfiles.add((yield* instanceDirectories(instanceId, "")).managedProfile);
     // Profiles of removed or renamed instances keep their history on disk; keep counting it.
     const profilesDir = path.join(host.paths.stateDir, "providers", "antigravity");
     const profiles = yield* fileSystem.readDirectoryEntries(profilesDir).pipe(

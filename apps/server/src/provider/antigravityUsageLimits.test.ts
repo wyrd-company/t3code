@@ -86,6 +86,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   yield* fs.writeFileString(executablePath, `#!/bin/sh\n${input.script}\n`);
   yield* fs.chmod(executablePath, 0o755);
   const usage = yield* makeAntigravityUsageProbe({
+    managedProfile: profileDirectory,
     profileDirectory,
     authMethod: "oauth-personal",
     environment: { PATH: "/usr/bin:/bin", HOME: USER_HOME },
@@ -232,6 +233,7 @@ describe("Antigravity usage limits", () => {
           "instance-token",
         );
         const usage = yield* makeAntigravityUsageProbe({
+          managedProfile: profileDirectory,
           profileDirectory,
           authMethod: "oauth-personal",
           environment: {
@@ -381,6 +383,7 @@ describe("Antigravity usage limits", () => {
           );
         }
         const usage = yield* makeAntigravityUsageProbe({
+          managedProfile: profileDirectory,
           profileDirectory,
           authMethod: authMethod ?? "oauth-personal",
           environment: { PATH: "/usr/bin:/bin", HOME: USER_HOME },

@@ -95,6 +95,7 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
   ["Shadow home path", msg("Shadow home path")],
   ["Launch arguments", msg("Launch arguments")],
   ["CLAUDE_CONFIG_DIR path", msg("CLAUDE_CONFIG_DIR path")],
+  ["Antigravity home path", msg("Antigravity home path")],
   ["Auto-compact after", msg("Auto-compact after")],
   ["Compact idle threads", msg("Compact idle threads")],
   ["Sign-in method", msg("Sign-in method")],
@@ -169,6 +170,12 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
   [
     "Custom ACP executable. Leave empty to select automatically.",
     msg("Custom ACP executable. Leave empty to select automatically."),
+  ],
+  [
+    "A folder you manage for this instance's hooks, plugins, rules, skills, MCP servers, sign-in and history, such as ~/.gemini. Leave empty to use one managed by T3 Code.",
+    msg(
+      "A folder you manage for this instance's hooks, plugins, rules, skills, MCP servers, sign-in and history, such as ~/.gemini. Leave empty to use one managed by T3 Code.",
+    ),
   ],
   [
     "Agent identifier from the official ACP Registry, for example 'devin'.",
