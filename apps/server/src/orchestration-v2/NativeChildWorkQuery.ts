@@ -112,20 +112,28 @@ const make = Effect.gen(function* () {
       const { readAntigravityChildWork } = yield* loadProviderModule(
         () => import("../provider/acp/AntigravityChildWork.ts"),
       );
-      const children = yield* readAntigravityChildWork({
-        profileDirectory: directories.profile,
-        rootSessionId,
-        nativeTaskId,
-        launch: { title: subagent.title, prompt: subagent.prompt },
-        // Only batches from the same agent session can share its records.
-        siblings: others.flatMap((other) => {
-          const id = other.nativeTaskRef?.nativeId;
-          return id && sessionOf(other.runId) === rootSessionId
-            ? [{ nativeTaskId: id, title: other.title, prompt: other.prompt }]
-            : [];
-        }),
-      });
-      return { children };
+      const read = (profileDirectory: string) =>
+        readAntigravityChildWork({
+          profileDirectory,
+          rootSessionId,
+          nativeTaskId,
+          launch: { title: subagent.title, prompt: subagent.prompt },
+          // Only batches from the same agent session can share its records.
+          siblings: others.flatMap((other) => {
+            const id = other.nativeTaskRef?.nativeId;
+            return id && sessionOf(other.runId) === rootSessionId
+              ? [{ nativeTaskId: id, title: other.title, prompt: other.prompt }]
+              : [];
+          }),
+        });
+      const children = yield* read(directories.profile);
+      // Session IDs are unique, so work from before the instance got its own home is still T3's copy.
+      return {
+        children:
+          children.length === 0 && directories.customHome
+            ? yield* read(directories.managedProfile)
+            : children,
+      };
     },
     (effect, input) =>
       effect.pipe(

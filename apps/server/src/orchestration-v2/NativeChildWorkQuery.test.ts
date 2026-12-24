@@ -317,15 +317,14 @@ it.layer(
         (yield* readChildren(runOtherId, rolledBack)).map((child) => child.conversationId),
       ).toEqual([CHILD]);
       expect(yield* readChildren(runRootEarlierId, rolledBack)).toEqual([]);
-      // An instance with its own home reads that home, not T3's profile.
+      // Work from before the instance got its own home stays readable, then the home's own is.
       const fs = yield* FileSystem.FileSystem;
       const homePath = yield* fs.makeTempDirectoryScoped();
-      expect(yield* readChildren(runOtherId, ROOT, homePath)).toEqual([]);
+      const inHome = readChildren(runOtherId, ROOT, homePath);
+      expect((yield* inHome).map((child) => child.conversationId)).toEqual([CHILD]);
       yield* fs.copy(profile, homePath, { overwrite: true });
       yield* fs.remove(profile, { recursive: true });
-      expect(
-        (yield* readChildren(runOtherId, ROOT, homePath)).map((child) => child.conversationId),
-      ).toEqual([CHILD]);
+      expect((yield* inHome).map((child) => child.conversationId)).toEqual([CHILD]);
     }),
   );
 });

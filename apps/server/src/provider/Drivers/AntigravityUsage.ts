@@ -195,6 +195,7 @@ const make = Effect.gen(function* () {
       readonly existingDirs: ReadonlySet<string>;
     },
     markRefreshing: boolean,
+    isUnread: (file: string) => boolean,
   ): ProviderUsageScan[] => {
     const scanned: ProviderUsageScan[] = [];
     for (const dir of dirs) {
@@ -203,7 +204,9 @@ const make = Effect.gen(function* () {
         (error) => error === dir || error.startsWith(`${dir}${path.sep}`),
       );
       const filesForDir =
-        !exists && !failed ? null : result.files.filter((file) => file.root === dir);
+        !exists && !failed
+          ? null
+          : result.files.filter((file) => file.root === dir && !isUnread(file.path));
       const hasRecords =
         filesForDir !== null && filesForDir.some((file) => file.records.length > 0);
       scanned.push({
@@ -235,19 +238,21 @@ const make = Effect.gen(function* () {
       const { profile } = yield* instanceDirectories(instanceId, config?.homePath ?? "");
       roots.push(path.join(profile, "antigravity-acp"));
     }
-    const unreadProfiles = new Set<string>();
-    for (const instanceId of unreadInstanceIds)
-      unreadProfiles.add((yield* instanceDirectories(instanceId, "")).managedProfile);
     // History does not say which instance wrote it, so a home shared with an instance the user has
     // not allowed stays unread.
-    const unreadRoots = new Set<string>();
-    for (const { instanceId, homePath } of unallowedHomes) {
+    const unreadRoots: Array<string> = [];
+    for (const { instanceId, homePath } of [
+      ...unreadInstanceIds.map((instanceId) => ({ instanceId, homePath: "" })),
+      ...unallowedHomes,
+    ]) {
       const root = path.join(
         (yield* instanceDirectories(instanceId, homePath)).profile,
         "antigravity-acp",
       );
-      unreadRoots.add(yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root)));
+      unreadRoots.push(yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root)));
     }
+    const isUnread = (file: string) =>
+      unreadRoots.some((root) => file === root || file.startsWith(`${root}${path.sep}`));
     // Profiles of removed or renamed instances keep their history on disk; keep counting it.
     const profilesDir = path.join(host.paths.stateDir, "providers", "antigravity");
     const profiles = yield* fileSystem.readDirectoryEntries(profilesDir).pipe(
@@ -256,12 +261,12 @@ const make = Effect.gen(function* () {
     );
     for (const profile of profiles) {
       const profileDir = path.join(profilesDir, profile);
-      if (!unreadProfiles.has(profileDir)) roots.push(path.join(profileDir, "antigravity-acp"));
+      roots.push(path.join(profileDir, "antigravity-acp"));
     }
     const conversationDirs = new Set<string>();
     for (const root of roots) {
       const resolvedRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
-      if (unreadRoots.has(resolvedRoot)) continue;
+      if (isUnread(resolvedRoot)) continue;
       const nested = path.join(resolvedRoot, "conversations");
       const dir = (yield* fileSystem
         .exists(nested)
@@ -278,7 +283,7 @@ const make = Effect.gen(function* () {
         Effect.provideService(Path.Path, path),
       );
       if (cachedResult.files.some((file) => file.records.length > 0)) {
-        return buildScanned(dirs, cachedResult, true);
+        return buildScanned(dirs, cachedResult, true, isUnread);
       }
     }
 
@@ -293,7 +298,7 @@ const make = Effect.gen(function* () {
       const cachedResult = yield* readAntigravityUsageFromCache(dirs, windowStartMs, cache).pipe(
         Effect.provideService(Path.Path, path),
       );
-      return buildScanned(dirs, cachedResult, false);
+      return buildScanned(dirs, cachedResult, false, isUnread);
     }
 
     return yield* scanLock.withPermit(
@@ -311,7 +316,7 @@ const make = Effect.gen(function* () {
             windowStartMs,
             cache,
           ).pipe(Effect.provideService(Path.Path, path));
-          return buildScanned(dirs, cachedResult, false);
+          return buildScanned(dirs, cachedResult, false, isUnread);
         }
         const result = yield* readAntigravityUsage(
           dirs,
@@ -325,7 +330,7 @@ const make = Effect.gen(function* () {
         // Never mark a partial scan fresh; a transient DB lock must retry on the next read.
         cache.lastScannedAtMs = result.errors.length === 0 ? yield* Clock.currentTimeMillis : 0;
         if (cache.dirty) yield* schedulePersist;
-        return buildScanned(dirs, result, false);
+        return buildScanned(dirs, result, false, isUnread);
       }),
     );
   });

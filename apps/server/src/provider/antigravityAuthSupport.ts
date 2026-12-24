@@ -186,10 +186,8 @@ const updateCustomHomeSettings = Effect.fn("updateCustomHomeSettings")(function*
     ...(gcp ? { gcp: { ...current.gcp, ...gcp } } : {}),
   };
   if (Equal.equals(next, current)) return;
-  yield* writeFileStringAtomically({
-    filePath: settingsPath,
-    contents: `${encodeCustomHomeSettings(next)}\n`,
-  });
+  // Written in place: replacing the file would drop access rules the user set on it.
+  yield* fs.writeFileString(settingsPath, `${encodeCustomHomeSettings(next)}\n`);
 });
 
 export interface AntigravityAuthorizationUrl {

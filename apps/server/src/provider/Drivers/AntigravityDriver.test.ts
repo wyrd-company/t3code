@@ -611,6 +611,14 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         expect(logged?.args.at(-1)?.startsWith(h.managedProfile)).toBe(true);
         expect(yield* fs.exists(path.join(homePath, "antigravity-acp", "log"))).toBe(false);
         expect(yield* fs.readFileString(userFile)).toBe("mine");
+        // Signing out of another instance that reaches this home signs this one out too.
+        const sibling = yield* makeHarness({ config: { homePath: `${homePath}/.` } });
+        const separate = yield* makeHarness();
+        const binding = h.instance.auth?.credentialBinding;
+        expect(sibling.instance.auth?.credentialBinding).toEqual(binding);
+        expect(separate.instance.auth?.credentialBinding).not.toEqual(binding);
+        yield* h.instance.auth?.invalidate ?? Effect.void;
+        expect((yield* h.instance.snapshot.getSnapshot).auth.status).toBe("unauthenticated");
         expect(yield* fs.readDirectory(homePath)).toEqual(["antigravity-acp"]);
       }),
   );

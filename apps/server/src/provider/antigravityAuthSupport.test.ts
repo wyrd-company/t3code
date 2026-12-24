@@ -809,6 +809,7 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         '{"theme":"mine","gcp":{"project":"mine","location":"mine"},"auth":{"type":"oauth-business","own":1}}',
       );
       const entries = yield* fs.readDirectory(profileDirectory, { recursive: true });
+      const { ino } = yield* fs.stat(settingsPath);
       const prepare = prepareAntigravityProfile({ profileDirectory, customHome: true, userHome });
 
       yield* prepare;
@@ -826,6 +827,8 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       expect(decodeJson(yield* fs.readFileString(settingsPath))).toMatchObject({
         gcp: { project: "t3", location: "mine" },
       });
+      // The same file, so owner and access rules survive.
+      expect((yield* fs.stat(settingsPath)).ino).toEqual(ino);
       expect((yield* fs.readDirectory(profileDirectory, { recursive: true })).toSorted()).toEqual(
         entries.toSorted(),
       );

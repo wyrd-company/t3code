@@ -1,6 +1,6 @@
 # Antigravity
 
-T3 Code runs Google's official Antigravity ACP agent on your selected environment, with a T3-managed CLI installation and sign-in separate from your terminal or IDE.
+T3 Code runs Google's official Antigravity ACP agent on your selected environment, with a T3-managed CLI installation and, by default, a sign-in separate from your terminal or IDE.
 
 ## Set up Antigravity
 
@@ -55,9 +55,9 @@ By default, T3 Code manages a separate home for each Antigravity instance and ad
 - Antigravity then reads its global configuration from that folder only. T3 Code does not add your `~/.gemini` configuration to a different folder.
 - T3 Code creates the folder if it does not exist, and does not change the configuration or permissions already there. It only sets the sign-in method, and the Google Cloud project and location if you enter them in T3 Code, in `antigravity-acp/settings.json`.
 - Permission rules in that folder also apply to your threads, so Antigravity can run what they allow without asking.
-- Sign-in and history are kept in the folder's `antigravity-acp` directory, apart from the terminal CLI's own sign-in in `antigravity-cli`. Sign in once from T3 Code after you set the path. Instances and editors that use the same folder share that sign-in, and signing out in T3 Code signs them out too. T3 Code counts the folder's usage only if every instance that uses it has usage access.
+- Sign-in and history are kept in the folder's `antigravity-acp` directory, apart from the terminal CLI's own sign-in in `antigravity-cli`. Sign in once from T3 Code after you set the path. Instances and editors that use the same folder share that sign-in, and signing out in T3 Code signs them out too. T3 Code stops the sessions of its other instances that use the folder when you change its sign-in. After you sign in again, refresh their provider status. T3 Code counts the folder's usage only if every instance that uses it has usage access.
 - Antigravity does not write titles or commit messages for this instance, so T3 Code uses another provider for them when one is ready.
-- Changing or clearing the path moves nothing. Existing threads continue in a new Antigravity session with their conversation history.
+- Changing or clearing the path moves nothing. Existing threads continue in a new Antigravity session with their conversation history. **Subagent work** from an earlier custom folder shows again when you set that folder back.
 
 ## Multiple accounts and removal
 

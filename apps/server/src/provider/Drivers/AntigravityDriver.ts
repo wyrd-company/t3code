@@ -452,6 +452,10 @@ export const AntigravityDriver: ProviderDriver<
       ),
     );
     const profileDirectory = directories.profile;
+    // Instances sharing a home share each method's sign-in, so a change must reach all of them.
+    const credentialKey = `antigravity:${auth.authMethod}:${yield* fileSystem
+      .realPath(profileDirectory)
+      .pipe(Effect.orElseSucceed(() => profileDirectory))}`;
     // Only a session reports whether agy offers Auto, so keep the last answer across restarts.
     const runtimeModesPath = path.join(directories.managedProfile, "t3-runtime-modes.json");
     const rememberedRuntimeModes = yield* fileSystem.readFileString(runtimeModesPath).pipe(
@@ -1378,7 +1382,11 @@ export const AntigravityDriver: ProviderDriver<
             ),
       orchestrationAdapter,
       textGeneration,
-      auth: authFlow.controller,
+      auth: {
+        ...authFlow.controller,
+        credentialBinding: { owner: "provider", key: credentialKey },
+        invalidate: provider.onSignedOut,
+      },
       invalidateCaches: installation.invalidateUpdateCheck,
       refreshModels,
     } satisfies ProviderInstance;

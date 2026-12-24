@@ -181,9 +181,9 @@ const setup = Effect.gen(function* () {
 });
 
 // One Antigravity step with 100 input and 7 output tokens on 2026-08-01T10:00Z.
-const writeAntigravityStep = async (conversations: string) => {
+const writeAntigravityStep = async (conversations: string, conversation = "profile") => {
   await NodeFSP.mkdir(conversations, { recursive: true });
-  const db = new NodeSqlite.DatabaseSync(NodePath.join(conversations, "profile.db"));
+  const db = new NodeSqlite.DatabaseSync(NodePath.join(conversations, `${conversation}.db`));
   try {
     db.exec("CREATE TABLE steps (idx INTEGER, metadata BLOB)");
     const metadata = new Uint8Array([
@@ -1661,10 +1661,15 @@ describe("UsageService", () => {
       const historyIn = (name: string) =>
         NodePath.join(home, name, "antigravity-acp", "conversations");
       yield* Effect.promise(() => writeAntigravityStep(historyIn("own")));
-      yield* Effect.promise(() => writeAntigravityStep(historyIn("private")));
+      yield* Effect.promise(() => writeAntigravityStep(historyIn("private"), "private"));
+      // A data directory above the denied history finds it too.
+      const environment = [
+        { name: "ANTIGRAVITY_DATA_DIR", value: NodePath.join(home, "private"), sensitive: false },
+      ];
       const instance = (name: string, usageAccess: "allowed" | "denied") => ({
         driver: ProviderDriverKind.make("antigravity"),
         usageAccess,
+        environment,
         config: { homePath: NodePath.join(home, name) },
       });
       const configured = {
