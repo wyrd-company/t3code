@@ -806,7 +806,7 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       yield* fs.writeFileString(mcpConfig, "");
       yield* fs.writeFileString(
         settingsPath,
-        '{                                                                                "theme":"mine","gcp":{"project":"mine","location":"mine"},"auth":{"type":"oauth-business","own":1}}',
+        '\uFEFF{                                                                                "theme":"mine","gcp":{"project":"mine","location":"mine"},"auth":{"type":"oauth-business","own":1}}',
       );
       const entries = yield* fs.readDirectory(profileDirectory, { recursive: true });
       const { ino } = yield* fs.stat(settingsPath);
