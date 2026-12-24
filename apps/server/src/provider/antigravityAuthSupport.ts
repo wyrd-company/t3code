@@ -186,9 +186,15 @@ const updateCustomHomeSettings = Effect.fn("updateCustomHomeSettings")(function*
     ...(gcp ? { gcp: { ...current.gcp, ...gcp } } : {}),
   };
   if (Equal.equals(next, current)) return;
-  // Written in place: replacing the file would drop access rules the user set on it.
-  yield* fs.writeFileString(settingsPath, `${encodeCustomHomeSettings(next)}\n`);
-});
+  const contents = `${encodeCustomHomeSettings(next)}\n`;
+  if (text === "") return yield* fs.writeFileString(settingsPath, contents);
+  // Replacing the file would drop access rules the user set on it, and truncating it first could
+  // lose its contents, so overwrite it and pad what the old text leaves over.
+  const encoder = new TextEncoder();
+  const padding = encoder.encode(text).length - encoder.encode(contents).length;
+  const file = yield* fs.open(settingsPath, { flag: "r+" });
+  yield* file.writeAll(encoder.encode(contents + " ".repeat(Math.max(0, padding))));
+}, Effect.scoped);
 
 export interface AntigravityAuthorizationUrl {
   readonly authorizationUrl: string;

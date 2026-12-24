@@ -28,6 +28,7 @@ import { resolveAntigravityInstanceDirectories } from "../antigravityAuthSupport
 import {
   ANTIGRAVITY_CACHE_FILE_NAME,
   antigravityRateModel,
+  antigravityScanKey,
   decodeAntigravityUsageCache,
   encodeAntigravityUsageCache,
   makeAntigravityUsageCache,
@@ -195,7 +196,6 @@ const make = Effect.gen(function* () {
       readonly existingDirs: ReadonlySet<string>;
     },
     markRefreshing: boolean,
-    isUnread: (file: string) => boolean,
   ): ProviderUsageScan[] => {
     const scanned: ProviderUsageScan[] = [];
     for (const dir of dirs) {
@@ -204,9 +204,7 @@ const make = Effect.gen(function* () {
         (error) => error === dir || error.startsWith(`${dir}${path.sep}`),
       );
       const filesForDir =
-        !exists && !failed
-          ? null
-          : result.files.filter((file) => file.root === dir && !isUnread(file.path));
+        !exists && !failed ? null : result.files.filter((file) => file.root === dir);
       const hasRecords =
         filesForDir !== null && filesForDir.some((file) => file.records.length > 0);
       scanned.push({
@@ -251,8 +249,8 @@ const make = Effect.gen(function* () {
       );
       unreadRoots.push(yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root)));
     }
-    const isUnread = (file: string) =>
-      unreadRoots.some((root) => file === root || file.startsWith(`${root}${path.sep}`));
+    const isUnread = (root: string) =>
+      unreadRoots.some((unread) => root === unread || root.startsWith(`${unread}${path.sep}`));
     // Profiles of removed or renamed instances keep their history on disk; keep counting it.
     const profilesDir = path.join(host.paths.stateDir, "providers", "antigravity");
     const profiles = yield* fileSystem.readDirectoryEntries(profilesDir).pipe(
@@ -276,14 +274,17 @@ const make = Effect.gen(function* () {
       conversationDirs.add(yield* fileSystem.realPath(dir).pipe(Effect.orElseSucceed(() => dir)));
     }
     const dirs = [...conversationDirs];
-    const rootsKey = dirs.join("\0");
+    const rootsKey = antigravityScanKey(dirs, unreadRoots);
 
     if (fromMemory && (cache.resolved?.rootsKey === rootsKey || cache.databases.size > 0)) {
-      const cachedResult = yield* readAntigravityUsageFromCache(dirs, windowStartMs, cache).pipe(
-        Effect.provideService(Path.Path, path),
-      );
+      const cachedResult = yield* readAntigravityUsageFromCache(
+        dirs,
+        windowStartMs,
+        cache,
+        unreadRoots,
+      ).pipe(Effect.provideService(Path.Path, path));
       if (cachedResult.files.some((file) => file.records.length > 0)) {
-        return buildScanned(dirs, cachedResult, true, isUnread);
+        return buildScanned(dirs, cachedResult, true);
       }
     }
 
@@ -295,10 +296,13 @@ const make = Effect.gen(function* () {
       cache.lastScannedAtMs > 0 &&
       nowMs - cache.lastScannedAtMs <= maxStaleMs
     ) {
-      const cachedResult = yield* readAntigravityUsageFromCache(dirs, windowStartMs, cache).pipe(
-        Effect.provideService(Path.Path, path),
-      );
-      return buildScanned(dirs, cachedResult, false, isUnread);
+      const cachedResult = yield* readAntigravityUsageFromCache(
+        dirs,
+        windowStartMs,
+        cache,
+        unreadRoots,
+      ).pipe(Effect.provideService(Path.Path, path));
+      return buildScanned(dirs, cachedResult, false);
     }
 
     return yield* scanLock.withPermit(
@@ -315,14 +319,16 @@ const make = Effect.gen(function* () {
             dirs,
             windowStartMs,
             cache,
+            unreadRoots,
           ).pipe(Effect.provideService(Path.Path, path));
-          return buildScanned(dirs, cachedResult, false, isUnread);
+          return buildScanned(dirs, cachedResult, false);
         }
         const result = yield* readAntigravityUsage(
           dirs,
           windowStartMs,
           cache,
           retentionCutoffMs,
+          unreadRoots,
         ).pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
@@ -330,7 +336,7 @@ const make = Effect.gen(function* () {
         // Never mark a partial scan fresh; a transient DB lock must retry on the next read.
         cache.lastScannedAtMs = result.errors.length === 0 ? yield* Clock.currentTimeMillis : 0;
         if (cache.dirty) yield* schedulePersist;
-        return buildScanned(dirs, result, false, isUnread);
+        return buildScanned(dirs, result, false);
       }),
     );
   });

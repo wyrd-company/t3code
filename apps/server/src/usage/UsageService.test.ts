@@ -181,18 +181,22 @@ const setup = Effect.gen(function* () {
 });
 
 // One Antigravity step with 100 input and 7 output tokens on 2026-08-01T10:00Z.
-const writeAntigravityStep = async (conversations: string, conversation = "profile") => {
+const writeAntigravityStep = async (conversations: string, outputTokens = 7) => {
   await NodeFSP.mkdir(conversations, { recursive: true });
-  const db = new NodeSqlite.DatabaseSync(NodePath.join(conversations, `${conversation}.db`));
+  const db = new NodeSqlite.DatabaseSync(NodePath.join(conversations, "profile.db"));
   try {
     db.exec("CREATE TABLE steps (idx INTEGER, metadata BLOB)");
     const metadata = new Uint8Array([
       0x4a,
-      4,
+      7,
       0x10,
       100,
       0x18,
-      7,
+      outputTokens,
+      // Message ID "m", which joins copies of one message.
+      0x3a,
+      1,
+      0x6d,
       ...Buffer.from("420608a087b7d306", "hex"),
     ]);
     db.prepare("INSERT INTO steps VALUES (?, ?)").run(0, metadata);
@@ -1661,7 +1665,7 @@ describe("UsageService", () => {
       const historyIn = (name: string) =>
         NodePath.join(home, name, "antigravity-acp", "conversations");
       yield* Effect.promise(() => writeAntigravityStep(historyIn("own")));
-      yield* Effect.promise(() => writeAntigravityStep(historyIn("private"), "private"));
+      yield* Effect.promise(() => writeAntigravityStep(historyIn("private"), 19));
       // A data directory above the denied history finds it too.
       const environment = [
         { name: "ANTIGRAVITY_DATA_DIR", value: NodePath.join(home, "private"), sensitive: false },
@@ -1684,11 +1688,12 @@ describe("UsageService", () => {
       };
       yield* Effect.gen(function* () {
         const summary = yield* (yield* UsageService.make).readSummary(WINDOW);
+        // Both hold the same message, so the denied copy must not replace the allowed one's count.
         assert.deepEqual(
           summary.buckets
             .filter((bucket) => bucket.provider === "antigravity")
-            .map((bucket) => bucket.sourcePath),
-          [yield* Effect.promise(() => NodeFSP.realpath(historyIn("own")))],
+            .map((bucket) => [bucket.sourcePath, bucket.totals.outputTokens]),
+          [[yield* Effect.promise(() => NodeFSP.realpath(historyIn("own"))), 7]],
         );
         assert.notInclude(
           summary.sources.map((source) => source.fingerprint.resolvedHomePath),
