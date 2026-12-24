@@ -147,6 +147,8 @@ export interface AntigravityAdapterOptions {
   readonly continuationRequests?: Parameters<typeof makeAcpAdapter>[0]["continuationRequests"];
   /** The agent's GEMINI_HOME. Its session logs show turns that ended on an upstream error. */
   readonly profileDirectory?: string;
+  /** Where T3's own agent logs go. Defaults to the profile. */
+  readonly logDirectory?: string;
 }
 
 /**
@@ -202,9 +204,7 @@ export function makeAntigravityAcpAdapterFlavor(
         profileDirectory === undefined
           ? undefined
           : options.path.join(
-              profileDirectory,
-              "antigravity-acp",
-              "log",
+              options.logDirectory ?? options.path.join(profileDirectory, "antigravity-acp", "log"),
               `acp-server-t3-${yield* options.random.uuidV4()}.log`,
             );
       let profileMcpChecked = false;

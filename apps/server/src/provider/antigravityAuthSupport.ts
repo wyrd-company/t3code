@@ -53,7 +53,11 @@ const ProfileSettingsFile = Schema.Struct({
   ),
 });
 const encodeProfileSettings = Schema.encodeSync(Schema.fromJsonString(ProfileSettingsFile));
-const CustomHomeSettings = Schema.Record(Schema.String, Schema.Unknown);
+const JsonObject = Schema.Record(Schema.String, Schema.Unknown);
+const CustomHomeSettings = Schema.StructWithRest(
+  Schema.Struct({ auth: Schema.optional(JsonObject), gcp: Schema.optional(JsonObject) }),
+  [JsonObject],
+);
 const decodeCustomHomeSettings = Schema.decodeUnknownEffect(
   Schema.fromJsonString(CustomHomeSettings),
 );
@@ -165,7 +169,7 @@ function antigravityProfileSettings(auth: AntigravityAuthConfig) {
   };
 }
 
-/** Sets the instance's sign-in method in a custom home's settings and keeps the user's other keys. */
+/** Writes only what the instance sets into a custom home's settings; every other value is the user's. */
 const updateCustomHomeSettings = Effect.fn("updateCustomHomeSettings")(function* (
   settingsPath: string,
   auth: AntigravityAuthConfig,
@@ -175,8 +179,12 @@ const updateCustomHomeSettings = Effect.fn("updateCustomHomeSettings")(function*
     .readFileString(settingsPath)
     .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("")));
   const current = text.trim() === "" ? {} : yield* decodeCustomHomeSettings(text);
-  const { gcp: _gcp, ...kept } = current;
-  const next = { ...kept, ...antigravityProfileSettings(auth) };
+  const { auth: nextAuth, gcp } = antigravityProfileSettings(auth);
+  const next = {
+    ...current,
+    auth: { ...current.auth, ...nextAuth },
+    ...(gcp ? { gcp: { ...current.gcp, ...gcp } } : {}),
+  };
   if (Equal.equals(next, current)) return;
   yield* writeFileStringAtomically({
     filePath: settingsPath,

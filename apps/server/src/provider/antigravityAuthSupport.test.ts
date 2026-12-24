@@ -806,7 +806,7 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       yield* fs.writeFileString(mcpConfig, "");
       yield* fs.writeFileString(
         settingsPath,
-        '{"theme":"mine","gcp":{"project":"old"},"auth":{"type":"oauth-business"}}',
+        '{"theme":"mine","gcp":{"project":"mine","location":"mine"},"auth":{"type":"oauth-business","own":1}}',
       );
       const entries = yield* fs.readDirectory(profileDirectory, { recursive: true });
       const prepare = prepareAntigravityProfile({ profileDirectory, customHome: true, userHome });
@@ -814,7 +814,17 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       yield* prepare;
       expect(decodeJson(yield* fs.readFileString(settingsPath))).toEqual({
         theme: "mine",
-        auth: { type: "oauth-personal" },
+        gcp: { project: "mine", location: "mine" },
+        auth: { type: "oauth-personal", own: 1 },
+      });
+      yield* prepareAntigravityProfile({
+        profileDirectory,
+        customHome: true,
+        userHome,
+        auth: { authMethod: "oauth-business", apiKey: "", gcpProject: "t3", gcpLocation: "" },
+      });
+      expect(decodeJson(yield* fs.readFileString(settingsPath))).toMatchObject({
+        gcp: { project: "t3", location: "mine" },
       });
       expect((yield* fs.readDirectory(profileDirectory, { recursive: true })).toSorted()).toEqual(
         entries.toSorted(),

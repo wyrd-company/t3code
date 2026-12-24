@@ -1673,6 +1673,8 @@ describe("UsageService", () => {
           ...settings.providerInstances,
           [ProviderInstanceId.make("antigravity-own")]: instance("own", "allowed"),
           [ProviderInstanceId.make("antigravity-private")]: instance("private", "denied"),
+          // The same folder as the denied instance, reached another way.
+          [ProviderInstanceId.make("antigravity-shared")]: instance("own/../private", "allowed"),
         },
       };
       yield* Effect.gen(function* () {
@@ -1682,6 +1684,10 @@ describe("UsageService", () => {
             .filter((bucket) => bucket.provider === "antigravity")
             .map((bucket) => bucket.sourcePath),
           [yield* Effect.promise(() => NodeFSP.realpath(historyIn("own")))],
+        );
+        assert.notInclude(
+          summary.sources.map((source) => source.fingerprint.resolvedHomePath),
+          yield* Effect.promise(() => NodeFSP.realpath(historyIn("private"))),
         );
       }).pipe(
         Effect.provide(

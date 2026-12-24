@@ -403,6 +403,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     fs,
     path,
     profileDirectory,
+    managedProfile: directories.managedProfile,
     instancePath,
     first,
     second,
@@ -592,6 +593,23 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         ]);
         expect(launch?.profileDirectory).toBe(homePath);
         expect((yield* h.instance.snapshot.getSnapshot).supportsTextGeneration).toBe(false);
+        const threadId = ThreadId.make("thread-antigravity-home");
+        const modelSelection = { instanceId: h.instance.instanceId, model: "gemini-test-low" };
+        const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          cwd: yield* fs.makeTempDirectoryScoped({ prefix: "t3-ag-home-chat-" }),
+        });
+        const session = yield* h.instance.orchestrationAdapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-antigravity-home"),
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+        const logged = h.launches.find((candidate) => candidate.args.includes("--log-file"));
+        expect(logged?.args.at(-1)?.startsWith(h.managedProfile)).toBe(true);
+        expect(yield* fs.exists(path.join(homePath, "antigravity-acp", "log"))).toBe(false);
         expect(yield* fs.readFileString(userFile)).toBe("mine");
         expect(yield* fs.readDirectory(homePath)).toEqual(["antigravity-acp"]);
       }),
