@@ -16,6 +16,7 @@ import {
   antigravityThinkingConfig,
   applyAntigravityAcpModelSelection,
 } from "../provider/acp/AntigravityAcpSupport.ts";
+import type { AntigravityInstanceDirectories } from "../provider/antigravityAuthSupport.ts";
 import { removeAntigravitySessionFiles } from "../provider/acp/AntigravitySessionFiles.ts";
 import {
   ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE,
@@ -57,7 +58,7 @@ type AntigravityTextRuntime = Pick<
 >;
 
 export interface AntigravityTextGenerationOptions {
-  readonly profileDirectory: string;
+  readonly directories: Pick<AntigravityInstanceDirectories, "profile" | "customHome">;
   readonly defaultModel?: Effect.Effect<string | undefined>;
   readonly makeRuntime: (
     cwd: string,
@@ -101,7 +102,7 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
     return true;
   });
 
-  const available = isAntigravityTextGenerationAvailable(options.profileDirectory).pipe(
+  const available = isAntigravityTextGenerationAvailable(options.directories).pipe(
     Effect.provideService(FileSystem.FileSystem, fs),
     Effect.provideService(Path.Path, path),
   );
@@ -116,7 +117,7 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
           return yield* new TextGenerationError({
             operation,
             detail:
-              "Antigravity text generation is unavailable for profiles with global hooks or MCP configuration. Select another system model.",
+              "Antigravity text generation is unavailable with global hooks, MCP configuration or a custom home. Select another system model.",
           });
         }
 
@@ -124,7 +125,7 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
         let sessionId: string | undefined;
         yield* Effect.addFinalizer(() =>
           removeAntigravitySessionFiles({
-            profileDirectory: options.profileDirectory,
+            profileDirectory: options.directories.profile,
             sessionId,
             cwd,
           }).pipe(

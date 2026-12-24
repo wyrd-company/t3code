@@ -957,13 +957,18 @@ const compareSegments = (a: readonly string[], b: readonly string[]) => {
   return a.length - b.length;
 };
 
+/** Identifies the scan a cached resolution belongs to. */
+export const antigravityScanKey = (roots: readonly string[], excluded: readonly string[]) =>
+  [...roots, ...excluded.map((directory) => `!${directory}`)].join("\0");
+
 export const readAntigravityUsageFromCache = Effect.fn("readAntigravityUsageFromCache")(function* (
   roots: readonly string[],
   sinceMs: number,
   cache: AntigravityUsageCache,
+  excluded: readonly string[] = [],
 ) {
   const pathService = yield* Path.Path;
-  const rootsKey = roots.join("\0");
+  const rootsKey = antigravityScanKey(roots, excluded);
   if (cache.resolved?.rootsKey === rootsKey) {
     return {
       files: filterFilesBySinceMs(cache.resolved.files, sinceMs),
@@ -986,6 +991,7 @@ export const readAntigravityUsageFromCache = Effect.fn("readAntigravityUsageFrom
       [];
     for (const canonical of cache.databases.keys()) {
       if (visited.has(canonical) || !isWithin(pathService, canonical, root)) continue;
+      if (excluded.some((directory) => isWithin(pathService, canonical, directory))) continue;
       withinRoot.push({
         canonical,
         segments: pathService.relative(root, canonical).split(pathService.sep),
@@ -1021,6 +1027,8 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
   sinceMs: number,
   cache?: AntigravityUsageCache,
   retentionCutoffMs = 0,
+  /** Canonical directories never read, counted or cached, even below a root. */
+  excluded: readonly string[] = [],
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const pathService = yield* Path.Path;
@@ -1028,7 +1036,9 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
     typeof conversationsDirectories === "string"
       ? [conversationsDirectories]
       : conversationsDirectories;
-  const rootsKey = roots.join("\0");
+  const rootsKey = antigravityScanKey(roots, excluded);
+  const isExcluded = (canonical: string) =>
+    excluded.some((directory) => isWithin(pathService, canonical, directory));
   const errors: string[] = [];
   const existingDirs = new Set<string>();
   const visited = new Set<string>();
@@ -1039,6 +1049,7 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
     root: string,
     canonicalDirectory: string,
   ): Effect.fn.Return<void> {
+    if (isExcluded(canonicalDirectory)) return;
     interface ListedEntry {
       readonly name: string;
       readonly isSymlink: boolean;
@@ -1149,6 +1160,7 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
       const root = roots.find((candidate) => isWithin(pathService, canonical, candidate));
       if (
         root !== undefined &&
+        !isExcluded(canonical) &&
         entry.data?.candidates.some(({ record }) => record.timestampMs >= retentionCutoffMs)
       ) {
         retained.push({ root, canonical, data: entry.data });

@@ -1,5 +1,5 @@
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { AntigravitySettings } from "@t3tools/contracts/settings";
+import { AntigravitySettings } from "@t3tools/contracts/settings";
 import { UsageReadError } from "@t3tools/contracts/usage";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
@@ -19,6 +19,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -27,6 +28,7 @@ import { resolveAntigravityInstanceDirectories } from "../antigravityAuthSupport
 import {
   ANTIGRAVITY_CACHE_FILE_NAME,
   antigravityRateModel,
+  antigravityScanKey,
   decodeAntigravityUsageCache,
   encodeAntigravityUsageCache,
   makeAntigravityUsageCache,
@@ -34,6 +36,7 @@ import {
   readAntigravityUsageFromCache,
 } from "./antigravityUsageReader.ts";
 
+const decodeSettings = Schema.decodeUnknownOption(AntigravitySettings);
 const PERSIST_DEBOUNCE_MS = 2_000;
 const decodeCacheFile = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Unknown as unknown as Schema.Codec<unknown>),
@@ -46,6 +49,11 @@ export class AntigravityUsage extends Context.Service<
       readonly instances: ReadonlyArray<ProviderUsageInstance<AntigravitySettings>>;
       /** Configured instances that are off or not allowed; their T3-managed profiles stay unread. */
       readonly unreadInstanceIds: ReadonlyArray<ProviderInstanceId>;
+      /** Custom homes of instances the user has not allowed. */
+      readonly unallowedHomes: ReadonlyArray<{
+        readonly instanceId: ProviderInstanceId;
+        readonly homePath: string;
+      }>;
       readonly windowStartMs: number;
       readonly retentionCutoffMs: number;
       readonly fromMemory?: boolean;
@@ -162,9 +170,8 @@ const make = Effect.gen(function* () {
     return [...canonical];
   });
 
-  const profileDirectory = (instanceId: ProviderInstanceId) =>
-    resolveAntigravityInstanceDirectories(host.paths.stateDir, instanceId).pipe(
-      Effect.map((directories) => directories.profile),
+  const instanceDirectories = (instanceId: ProviderInstanceId, homePath: string) =>
+    resolveAntigravityInstanceDirectories(host.paths.stateDir, instanceId, homePath).pipe(
       Effect.provideService(Digest.Digest, digest),
       Effect.provideService(Path.Path, path),
       Effect.mapError(
@@ -214,6 +221,7 @@ const make = Effect.gen(function* () {
   const scan: AntigravityUsage["Service"]["scan"] = Effect.fn("AntigravityUsage.scan")(function* ({
     instances,
     unreadInstanceIds,
+    unallowedHomes,
     windowStartMs,
     retentionCutoffMs,
     fromMemory = false,
@@ -224,12 +232,25 @@ const make = Effect.gen(function* () {
     yield* ensureLoaded;
     const roots: Array<string> = [];
     for (const instance of instances) roots.push(...(yield* dataRoots(instance.environment)));
-    for (const { instanceId } of instances) {
-      roots.push(path.join(yield* profileDirectory(instanceId), "antigravity-acp"));
+    for (const { instanceId, config } of instances) {
+      const { profile } = yield* instanceDirectories(instanceId, config?.homePath ?? "");
+      roots.push(path.join(profile, "antigravity-acp"));
     }
-    const unreadProfiles = new Set<string>();
-    for (const instanceId of unreadInstanceIds)
-      unreadProfiles.add(yield* profileDirectory(instanceId));
+    // History does not say which instance wrote it, so a home shared with an instance the user has
+    // not allowed stays unread.
+    const unreadRoots: Array<string> = [];
+    for (const { instanceId, homePath } of [
+      ...unreadInstanceIds.map((instanceId) => ({ instanceId, homePath: "" })),
+      ...unallowedHomes,
+    ]) {
+      const root = path.join(
+        (yield* instanceDirectories(instanceId, homePath)).profile,
+        "antigravity-acp",
+      );
+      unreadRoots.push(yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root)));
+    }
+    const isUnread = (root: string) =>
+      unreadRoots.some((unread) => root === unread || root.startsWith(`${unread}${path.sep}`));
     // Profiles of removed or renamed instances keep their history on disk; keep counting it.
     const profilesDir = path.join(host.paths.stateDir, "providers", "antigravity");
     const profiles = yield* fileSystem.readDirectoryEntries(profilesDir).pipe(
@@ -238,11 +259,12 @@ const make = Effect.gen(function* () {
     );
     for (const profile of profiles) {
       const profileDir = path.join(profilesDir, profile);
-      if (!unreadProfiles.has(profileDir)) roots.push(path.join(profileDir, "antigravity-acp"));
+      roots.push(path.join(profileDir, "antigravity-acp"));
     }
     const conversationDirs = new Set<string>();
     for (const root of roots) {
       const resolvedRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
+      if (isUnread(resolvedRoot)) continue;
       const nested = path.join(resolvedRoot, "conversations");
       const dir = (yield* fileSystem
         .exists(nested)
@@ -252,12 +274,15 @@ const make = Effect.gen(function* () {
       conversationDirs.add(yield* fileSystem.realPath(dir).pipe(Effect.orElseSucceed(() => dir)));
     }
     const dirs = [...conversationDirs];
-    const rootsKey = dirs.join("\0");
+    const rootsKey = antigravityScanKey(dirs, unreadRoots);
 
     if (fromMemory && (cache.resolved?.rootsKey === rootsKey || cache.databases.size > 0)) {
-      const cachedResult = yield* readAntigravityUsageFromCache(dirs, windowStartMs, cache).pipe(
-        Effect.provideService(Path.Path, path),
-      );
+      const cachedResult = yield* readAntigravityUsageFromCache(
+        dirs,
+        windowStartMs,
+        cache,
+        unreadRoots,
+      ).pipe(Effect.provideService(Path.Path, path));
       if (cachedResult.files.some((file) => file.records.length > 0)) {
         return buildScanned(dirs, cachedResult, true);
       }
@@ -271,9 +296,12 @@ const make = Effect.gen(function* () {
       cache.lastScannedAtMs > 0 &&
       nowMs - cache.lastScannedAtMs <= maxStaleMs
     ) {
-      const cachedResult = yield* readAntigravityUsageFromCache(dirs, windowStartMs, cache).pipe(
-        Effect.provideService(Path.Path, path),
-      );
+      const cachedResult = yield* readAntigravityUsageFromCache(
+        dirs,
+        windowStartMs,
+        cache,
+        unreadRoots,
+      ).pipe(Effect.provideService(Path.Path, path));
       return buildScanned(dirs, cachedResult, false);
     }
 
@@ -291,6 +319,7 @@ const make = Effect.gen(function* () {
             dirs,
             windowStartMs,
             cache,
+            unreadRoots,
           ).pipe(Effect.provideService(Path.Path, path));
           return buildScanned(dirs, cachedResult, false);
         }
@@ -299,6 +328,7 @@ const make = Effect.gen(function* () {
           windowStartMs,
           cache,
           retentionCutoffMs,
+          unreadRoots,
         ).pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
@@ -329,11 +359,19 @@ export const antigravityUsageReader: ProviderUsageReader<AntigravitySettings, An
           instance.driver === "antigravity" && !read.has(ProviderInstanceId.make(id)),
       )
       .map(([id]) => ProviderInstanceId.make(id));
+    const unallowedHomes = Object.entries(settings.providerInstances).flatMap(([id, instance]) => {
+      if (instance.driver !== "antigravity" || instance.usageAccess === "allowed") return [];
+      const config = decodeSettings(instance.config ?? {});
+      return Option.isSome(config) && config.value.homePath
+        ? [{ instanceId: ProviderInstanceId.make(id), homePath: config.value.homePath }]
+        : [];
+    });
     return AntigravityUsage.pipe(
       Effect.flatMap((usage) =>
         usage.scan({
           instances,
           unreadInstanceIds,
+          unallowedHomes,
           windowStartMs,
           retentionCutoffMs,
           ...(fromMemory === undefined ? {} : { fromMemory }),

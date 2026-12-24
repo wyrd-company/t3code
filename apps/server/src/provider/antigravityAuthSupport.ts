@@ -8,6 +8,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "@t3tools/shared/nodeRuntime";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -19,6 +20,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as AcpErrors from "effect-acp/errors";
 
+import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
@@ -51,6 +53,17 @@ const ProfileSettingsFile = Schema.Struct({
   ),
 });
 const encodeProfileSettings = Schema.encodeSync(Schema.fromJsonString(ProfileSettingsFile));
+const JsonObject = Schema.Record(Schema.String, Schema.Unknown);
+const CustomHomeSettings = Schema.StructWithRest(
+  Schema.Struct({ auth: Schema.optional(JsonObject), gcp: Schema.optional(JsonObject) }),
+  [JsonObject],
+);
+const decodeCustomHomeSettings = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(CustomHomeSettings),
+);
+const encodeCustomHomeSettings = Schema.encodeSync(
+  Schema.fromJsonString(CustomHomeSettings, { space: 2 }),
+);
 const isAcpRequestError = Schema.is(AcpErrors.AcpRequestError);
 const isAcpTransportError = Schema.is(AcpErrors.AcpTransportError);
 
@@ -145,16 +158,43 @@ export function antigravityAuthConfigIssue(auth: AntigravityAuthConfig): string 
  * `auth.type` names the selected method so a native logout clears only that method's credentials
  * instead of every stored token. Never holds a credential.
  */
-function antigravityProfileSettings(auth: AntigravityAuthConfig): string {
+function antigravityProfileSettings(auth: AntigravityAuthConfig) {
   const gcp = {
     ...(auth.gcpProject ? { project: auth.gcpProject } : {}),
     ...(auth.gcpLocation ? { location: auth.gcpLocation } : {}),
   };
-  return `${encodeProfileSettings({
+  return {
     auth: { type: auth.authMethod },
     ...(Object.keys(gcp).length > 0 ? { gcp } : {}),
-  })}\n`;
+  };
 }
+
+/** Writes only what the instance sets into a custom home's settings; every other value is the user's. */
+const updateCustomHomeSettings = Effect.fn("updateCustomHomeSettings")(function* (
+  settingsPath: string,
+  auth: AntigravityAuthConfig,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const text = yield* fs
+    .readFileString(settingsPath)
+    .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("")));
+  const current = text.trim() === "" ? {} : yield* decodeCustomHomeSettings(text);
+  const { auth: nextAuth, gcp } = antigravityProfileSettings(auth);
+  const next = {
+    ...current,
+    auth: { ...current.auth, ...nextAuth },
+    ...(gcp ? { gcp: { ...current.gcp, ...gcp } } : {}),
+  };
+  if (Equal.equals(next, current)) return;
+  const contents = `${encodeCustomHomeSettings(next)}\n`;
+  if (text === "") return yield* fs.writeFileString(settingsPath, contents);
+  // Replacing the file would drop access rules the user set on it, and emptying it first could
+  // lose its contents, so overwrite it and then cut off what is left of the old text.
+  const bytes = new TextEncoder().encode(contents);
+  const file = yield* fs.open(settingsPath, { flag: "r+" });
+  yield* file.writeAll(bytes);
+  yield* file.truncate(bytes.length);
+}, Effect.scoped);
 
 export interface AntigravityAuthorizationUrl {
   readonly authorizationUrl: string;
@@ -195,7 +235,12 @@ export function isAntigravitySignInRequiredError(error: unknown): boolean {
 }
 
 export interface AntigravityInstanceDirectories {
+  /** The home agy runs in: `managedProfile`, or the user's own `homePath`. */
   readonly profile: string;
+  /** T3's folder for this instance. T3 metadata stays here even when agy runs in a custom home. */
+  readonly managedProfile: string;
+  /** The user owns `profile`: T3 adds no links, copies or permission changes to it. */
+  readonly customHome: boolean;
   /** Per-process temp folders from earlier releases; the driver only sweeps leftovers here. */
   readonly runtimeTemp: string;
 }
@@ -203,12 +248,18 @@ export interface AntigravityInstanceDirectories {
 /** Hashes the instance ID so case-only differences stay separate on case-insensitive filesystems. */
 export const resolveAntigravityInstanceDirectories = Effect.fn(
   "resolveAntigravityInstanceDirectories",
-)(function* (stateDir: string, instanceId: ProviderInstanceId) {
+)(function* (stateDir: string, instanceId: ProviderInstanceId, homePath: string) {
   const digest = yield* Digest.Digest;
   const path = yield* Path.Path;
   const key = Hex.encode(yield* digest.digest(Digest.sha256, new TextEncoder().encode(instanceId)));
+  const managedProfile = path.join(stateDir, "providers", "antigravity", key);
+  const customHome = homePath.trim();
   return {
-    profile: path.join(stateDir, "providers", "antigravity", key),
+    profile: customHome
+      ? path.resolve(expandHomePath(customHome, yield* HostProcess.HomeDirectory))
+      : managedProfile,
+    managedProfile,
+    customHome: customHome !== "",
     runtimeTemp: path.join(stateDir, "antigravity-tmp", key.slice(0, 12)),
   } satisfies AntigravityInstanceDirectories;
 });
@@ -636,6 +687,8 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
 
 export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(function* (input: {
   readonly profileDirectory: string;
+  /** `profileDirectory` is the user's own home, not T3's. */
+  readonly customHome?: boolean;
   readonly baseEnv?: NodeJS.ProcessEnv;
   readonly runtimeExecutablePath?: string;
   readonly platform?: NodeJS.Platform;
@@ -750,7 +803,7 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
           authSupportError("The Antigravity profile directory could not be created."),
         ),
       );
-    if (platform !== "win32") {
+    if (platform !== "win32" && !input.customHome) {
       yield* fs
         .chmod(directory, 0o700)
         .pipe(
@@ -760,8 +813,17 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
         );
     }
   }
+  const settingsPath = path.join(acpDirectory, "settings.json");
+  if (input.customHome) {
+    yield* updateCustomHomeSettings(settingsPath, auth).pipe(
+      Effect.mapError((cause) =>
+        authSupportError(`Could not update the Antigravity settings at ${settingsPath}.`, cause),
+      ),
+    );
+    return profile;
+  }
   yield* fs
-    .writeFileString(path.join(acpDirectory, "settings.json"), antigravityProfileSettings(auth))
+    .writeFileString(settingsPath, `${encodeProfileSettings(antigravityProfileSettings(auth))}\n`)
     .pipe(
       Effect.mapError(() =>
         authSupportError("The Antigravity profile settings could not be written."),

@@ -181,18 +181,22 @@ const setup = Effect.gen(function* () {
 });
 
 // One Antigravity step with 100 input and 7 output tokens on 2026-08-01T10:00Z.
-const writeAntigravityStep = async (conversations: string) => {
+const writeAntigravityStep = async (conversations: string, outputTokens = 7) => {
   await NodeFSP.mkdir(conversations, { recursive: true });
   const db = new NodeSqlite.DatabaseSync(NodePath.join(conversations, "profile.db"));
   try {
     db.exec("CREATE TABLE steps (idx INTEGER, metadata BLOB)");
     const metadata = new Uint8Array([
       0x4a,
-      4,
+      7,
       0x10,
       100,
       0x18,
-      7,
+      outputTokens,
+      // Message ID "m", which joins copies of one message.
+      0x3a,
+      1,
+      0x6d,
       ...Buffer.from("420608a087b7d306", "hex"),
     ]);
     db.prepare("INSERT INTO steps VALUES (?, ?)").run(0, metadata);
@@ -1650,6 +1654,58 @@ describe("UsageService", () => {
       }).pipe(
         Effect.provide(
           layerService({ prefix, home, settings: withDefaultInstances(settings, "antigravity") }),
+        ),
+      );
+    }),
+  );
+
+  it.effect("reads Antigravity history from an allowed custom home and skips a denied one", () =>
+    Effect.gen(function* () {
+      const { settings, home } = yield* setup;
+      const historyIn = (name: string) =>
+        NodePath.join(home, name, "antigravity-acp", "conversations");
+      yield* Effect.promise(() => writeAntigravityStep(historyIn("own")));
+      yield* Effect.promise(() => writeAntigravityStep(historyIn("private"), 19));
+      // A data directory above the denied history finds it too.
+      const environment = [
+        { name: "ANTIGRAVITY_DATA_DIR", value: NodePath.join(home, "private"), sensitive: false },
+      ];
+      const instance = (name: string, usageAccess: "allowed" | "denied") => ({
+        driver: ProviderDriverKind.make("antigravity"),
+        usageAccess,
+        environment,
+        config: { homePath: NodePath.join(home, name) },
+      });
+      const configured = {
+        ...settings,
+        providerInstances: {
+          ...settings.providerInstances,
+          [ProviderInstanceId.make("antigravity-own")]: instance("own", "allowed"),
+          [ProviderInstanceId.make("antigravity-private")]: instance("private", "denied"),
+          // The same folder as the denied instance, reached another way.
+          [ProviderInstanceId.make("antigravity-shared")]: instance("own/../private", "allowed"),
+        },
+      };
+      yield* Effect.gen(function* () {
+        const summary = yield* (yield* UsageService.make).readSummary(WINDOW);
+        // Both hold the same message, so the denied copy must not replace the allowed one's count.
+        assert.deepEqual(
+          summary.buckets
+            .filter((bucket) => bucket.provider === "antigravity")
+            .map((bucket) => [bucket.sourcePath, bucket.totals.outputTokens]),
+          [[yield* Effect.promise(() => NodeFSP.realpath(historyIn("own"))), 7]],
+        );
+        assert.notInclude(
+          summary.sources.map((source) => source.fingerprint.resolvedHomePath),
+          yield* Effect.promise(() => NodeFSP.realpath(historyIn("private"))),
+        );
+      }).pipe(
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-antigravity-home-test",
+            home,
+            settings: configured,
+          }),
         ),
       );
     }),

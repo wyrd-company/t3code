@@ -7,6 +7,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import type { AntigravityInstanceDirectories } from "../antigravityAuthSupport.ts";
+
 export function parseAntigravityVersion(version: string | null | undefined) {
   const match = /^(?:v|agy_acp_server_)?(\d+)\.(\d+)\.(\d+)/.exec(version?.trim() ?? "");
   return match === null ? undefined : [Number(match[1]), Number(match[2]), Number(match[3])];
@@ -93,14 +95,18 @@ const Configuration = Schema.Record(Schema.String, Schema.Unknown);
 const decodeConfiguration = Schema.decodeEffect(Schema.fromJsonString(Configuration));
 const decodeConfigurationObject = Schema.decodeUnknownEffect(Configuration);
 
-/** Global hooks and MCP servers can run before a helper can deny a tool request. */
+/**
+ * Global hooks and MCP servers can run before a helper can deny a tool request. A custom home can
+ * also bring plugins and allow rules, so helpers never run in one.
+ */
 export const isAntigravityTextGenerationAvailable = Effect.fn(
   "isAntigravityTextGenerationAvailable",
-)(function* (profileDirectory: string) {
+)(function* (directories: Pick<AntigravityInstanceDirectories, "profile" | "customHome">) {
+  if (directories.customHome) return false;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   for (const name of ["hooks.json", "mcp_config.json"]) {
-    const configurationPath = path.join(profileDirectory, "config", name);
+    const configurationPath = path.join(directories.profile, "config", name);
     if (!(yield* fs.exists(configurationPath))) {
       continue;
     }

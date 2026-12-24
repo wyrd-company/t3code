@@ -13,6 +13,7 @@ import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestratio
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 
 import * as ServerConfig from "../config.ts";
@@ -29,6 +30,7 @@ import {
   ROOT,
 } from "../provider/acp/AntigravityChildWork.testkit.ts";
 import { resolveAntigravityInstanceDirectories } from "../provider/antigravityAuthSupport.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as EventSink from "./EventSink.ts";
 import * as NativeChildWorkQuery from "./NativeChildWorkQuery.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
@@ -251,7 +253,7 @@ function seedEvents(
   ];
 }
 
-const readChildren = (olderRun: RunId, rootThreadSession = ROOT) =>
+const readChildren = (olderRun: RunId, rootThreadSession = ROOT, homePath = "") =>
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
     const now = yield* DateTime.now;
@@ -263,7 +265,15 @@ const readChildren = (olderRun: RunId, rootThreadSession = ROOT) =>
     const layer = Layer.mergeAll(
       runtime,
       NativeChildWorkQuery.layer.pipe(
-        Layer.provide(Layer.mergeAll(runtime, Layer.succeed(ServerConfig.ServerConfig, config))),
+        Layer.provide(
+          Layer.mergeAll(
+            runtime,
+            Layer.succeed(ServerConfig.ServerConfig, config),
+            ServerSettings.layerTest({
+              providerInstances: { [instanceId]: { driver, config: { homePath } } },
+            }),
+          ),
+        ),
       ),
     );
     return yield* Effect.gen(function* () {
@@ -286,7 +296,7 @@ it.layer(
   it.effect("weighs only batches from the same agent session", () =>
     Effect.gen(function* () {
       const { stateDir } = yield* ServerConfig.ServerConfig;
-      const { profile } = yield* resolveAntigravityInstanceDirectories(stateDir, instanceId);
+      const { profile } = yield* resolveAntigravityInstanceDirectories(stateDir, instanceId, "");
       yield* makeProfile({
         profile,
         steps: (logUri) => [
@@ -307,6 +317,14 @@ it.layer(
         (yield* readChildren(runOtherId, rolledBack)).map((child) => child.conversationId),
       ).toEqual([CHILD]);
       expect(yield* readChildren(runRootEarlierId, rolledBack)).toEqual([]);
+      // Work from before the instance got its own home stays readable, then the home's own is.
+      const fs = yield* FileSystem.FileSystem;
+      const homePath = yield* fs.makeTempDirectoryScoped();
+      const inHome = readChildren(runOtherId, ROOT, homePath);
+      expect((yield* inHome).map((child) => child.conversationId)).toEqual([CHILD]);
+      yield* fs.copy(profile, homePath, { overwrite: true });
+      yield* fs.remove(profile, { recursive: true });
+      expect((yield* inHome).map((child) => child.conversationId)).toEqual([CHILD]);
     }),
   );
 });
