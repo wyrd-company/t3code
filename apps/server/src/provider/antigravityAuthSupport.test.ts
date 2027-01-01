@@ -836,4 +836,62 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       });
     }),
   );
+
+  it.effect("runs in the user's own home without changing what they keep there", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const userHome = yield* fs.makeTempDirectoryScoped();
+      const profileDirectory = path.join(userHome, ".gemini");
+      const settingsPath = path.join(profileDirectory, "antigravity-acp", "settings.json");
+      const mcpConfig = path.join(profileDirectory, "config", "mcp_config.json");
+      const skills = path.join(profileDirectory, "config", "skills");
+      const windows = (yield* HostProcess.Platform) === "win32";
+      yield* fs.makeDirectory(skills, { recursive: true });
+      yield* fs.makeDirectory(path.dirname(settingsPath));
+      if (!windows) {
+        yield* fs.chmod(profileDirectory, 0o755);
+        yield* fs.chmod(path.dirname(settingsPath), 0o755);
+      }
+      // The managed profile's linking treats an empty file or folder as a placeholder to replace.
+      yield* fs.writeFileString(mcpConfig, "");
+      yield* fs.writeFileString(
+        settingsPath,
+        '{"theme":"mine","gcp":{"project":"mine","location":"mine"},"auth":{"type":"oauth-business","own":1}}',
+      );
+      const entries = yield* fs.readDirectory(profileDirectory, { recursive: true });
+      const prepare = prepareAntigravityProfile({ profileDirectory, customHome: true, userHome });
+
+      yield* prepare;
+      expect(decodeJson(yield* fs.readFileString(settingsPath))).toEqual({
+        theme: "mine",
+        gcp: { project: "mine", location: "mine" },
+        auth: { type: "oauth-personal", own: 1 },
+      });
+      yield* prepareAntigravityProfile({
+        profileDirectory,
+        customHome: true,
+        userHome,
+        auth: { authMethod: "oauth-business", apiKey: "", gcpProject: "t3", gcpLocation: "" },
+      });
+      expect(decodeJson(yield* fs.readFileString(settingsPath))).toMatchObject({
+        gcp: { project: "t3", location: "mine" },
+      });
+      expect((yield* fs.readDirectory(profileDirectory, { recursive: true })).toSorted()).toEqual(
+        entries.toSorted(),
+      );
+      expect((yield* fs.lstat(mcpConfig)).type).toBe("File");
+      expect((yield* fs.lstat(skills)).type).toBe("Directory");
+      if (!windows) {
+        for (const directory of [profileDirectory, path.dirname(settingsPath)]) {
+          expect((yield* fs.stat(directory)).mode & 0o777).toBe(0o755);
+        }
+      }
+
+      yield* fs.writeFileString(settingsPath, "{ unfinished");
+      const error = yield* prepare.pipe(Effect.flip);
+      expect(error).toMatchObject({ detail: expect.stringContaining(settingsPath) });
+      expect(yield* fs.readFileString(settingsPath)).toBe("{ unfinished");
+    }),
+  );
 });

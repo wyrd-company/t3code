@@ -161,6 +161,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
       const harness = yield* makeHarness({ codeLogin: true });
       const state = yield* harness.auth.controller.start(owner);
       const waiting = yield* phase(harness.auth, "waiting");
+      assert.isTrue(yield* harness.auth.controller.isChangingCredentials!);
       assert.equal(waiting.authorizationUrl, loginUrl);
       assert.equal(waiting.interaction?.type, "credentials");
       const respond = (code: string) =>

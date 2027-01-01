@@ -57,6 +57,15 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
       }
 
       assert.deepEqual(yield* discoverAntigravitySkills(input), expected);
+      // In a custom home, agy loads nothing from ~/.gemini.
+      yield* writeSkill(
+        path.join(input.profileDirectory, "config", "skills", "own"),
+        "---\nname: own\n---\n",
+      );
+      assert.deepEqual(
+        (yield* discoverAntigravitySkills({ ...input, customHome: true })).map(({ name }) => name),
+        ["own", "review-1", "review-3"],
+      );
     }),
   );
 
