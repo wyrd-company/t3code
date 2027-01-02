@@ -167,6 +167,8 @@ function antigravityUsageOutputToLimits(
 
 export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(function* (input: {
   readonly profileDirectory: string;
+  /** T3's folder for the instance, when agy runs in the user's own home. */
+  readonly managedProfile?: string;
   readonly authMethod: AntigravitySettings["authMethod"];
   readonly environment: NodeJS.ProcessEnv;
   /** The executable sessions use, held for the duration of the read. */
@@ -213,8 +215,9 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     | undefined;
 
   // Older builds left a copy in the persistent usage home.
+  const managedProfile = input.managedProfile ?? input.profileDirectory;
   const removeOldCopy = fs
-    .remove(path.join(input.profileDirectory, "usage-home", ".gemini", "antigravity-cli", legacy), {
+    .remove(path.join(managedProfile, "usage-home", ".gemini", "antigravity-cli", legacy), {
       force: true,
     })
     .pipe(Effect.ignore);

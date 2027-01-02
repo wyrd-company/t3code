@@ -23,6 +23,17 @@ Supported Gemini models take video directly. Audio requires a compatible runtime
 
 For native `/goal`, **Stop** interrupts work. Tell Antigravity to drop the goal before starting another task.
 
+## Use your own config folder
+
+By default each instance gets a private folder with only your global skills, rules and MCP servers from `~/.gemini`. To also use hooks, plugins and other configuration, or a different setup per instance, set **Config folder** in the instance settings. Use `~/.gemini` for your existing setup or any other folder for a separate one.
+
+- Antigravity reads global configuration only from that folder, at the same paths as in `~/.gemini`. Its permission rules apply too, so Antigravity can run what they allow without asking.
+- T3 Code creates a missing folder and keeps existing configuration and permissions. It only sets the sign-in method, and any Google Cloud project and region you enter, in `antigravity-acp/settings.json`.
+- Sign in once from T3 Code after you set the folder. Sign-in and history stay in its `antigravity-acp` directory, apart from the terminal CLI's sign-in. Instances with the same folder and sign-in method share that sign-in, so signing out of one signs out the others.
+- Usage counts only if every instance that uses the folder has usage access.
+- Another available provider handles titles and commit messages.
+- Changing the folder moves nothing. Existing threads continue in a new session with their history.
+
 ## Multiple accounts and removal
 
 Add a separate Antigravity instance in **Settings → Providers** for each Google account (runtimes are shared on disk).

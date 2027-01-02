@@ -125,10 +125,14 @@ const Configuration = Schema.Record(Schema.String, Schema.Unknown);
 const decodeConfiguration = Schema.decodeEffect(Schema.fromJsonString(Configuration));
 const decodeConfigurationObject = Schema.decodeUnknownEffect(Configuration);
 
-/** Global hooks and MCP servers can run before a helper can deny a tool request. */
+/**
+ * Global hooks and MCP servers can run before a helper can deny a tool request. A custom home can
+ * also bring plugins and allow rules, so helpers never run in one.
+ */
 export const isAntigravityTextGenerationAvailable = Effect.fn(
   "isAntigravityTextGenerationAvailable",
-)(function* (profileDirectory: string) {
+)(function* (profileDirectory: string, customHome = false) {
+  if (customHome) return false;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   for (const name of ["hooks.json", "mcp_config.json"]) {

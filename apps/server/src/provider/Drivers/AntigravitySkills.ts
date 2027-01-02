@@ -291,6 +291,8 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
   readonly userHome: string;
   /** The instance's GEMINI_HOME, where agy loads plugins from. */
   readonly profileDirectory: string;
+  /** `profileDirectory` is the user's own home, so agy reads nothing from ~/.gemini. */
+  readonly customHome?: boolean;
   /** Whether this agy expands a leading `~` in the user's skills.json (1.5.30+). */
   readonly expandsHome: boolean;
 }): Effect.fn.Return<
@@ -300,10 +302,10 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
 > {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const [configSkills, cliSkills] = antigravityUserSkillDirectories(
-    path,
-    path.join(input.userHome, ".gemini"),
-  );
+  const globalHome = input.customHome
+    ? input.profileDirectory
+    : path.join(input.userHome, ".gemini");
+  const [configSkills, cliSkills] = antigravityUserSkillDirectories(path, globalHome);
   const [profileConfigSkills, profileCliSkills] = antigravityUserSkillDirectories(
     path,
     input.profileDirectory,
@@ -511,8 +513,8 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
       scope: "user",
     },
     {
-      configPath: path.join(input.userHome, ".gemini", "config", "skills.json"),
-      baseDir: path.join(input.userHome, ".gemini", "config"),
+      configPath: path.join(globalHome, "config", "skills.json"),
+      baseDir: path.join(globalHome, "config"),
       home: input.expandsHome ? input.userHome : undefined,
       scope: "user",
     },

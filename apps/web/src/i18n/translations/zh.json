@@ -11970,6 +11970,7 @@
   "3c7a5cdba2f0ac13": "要运行的程序，可填写名称或完整路径。",
   "04e7b762ed2c5c71": "Codex 保存设置、登录信息和会话的位置。会设置 CODEX_HOME。",
   "742e4ad73b370b2e": "Claude 保存设置、登录信息和会话的位置。会设置 CLAUDE_CONFIG_DIR。",
+  "95aba2e04d0c4060": "你自己的文件夹，用于存放钩子、插件和设置，例如 ~/.gemini。",
   "73cd3de8811baafb": "第二个账户的独立登录信息。",
   "a11d4aaba4b92904": "codex app-server 的额外参数。",
   "fd8cd77752d4afdb": "claude 的额外参数。",

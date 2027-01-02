@@ -2104,6 +2104,65 @@ describe("UsageService", () => {
     }),
   );
 
+  it.effect("reads Antigravity history from an allowed custom home and skips a denied one", () =>
+    Effect.gen(function* () {
+      const { settings, home } = yield* setup;
+      const historyIn = (name: string) =>
+        NodePath.join(home, name, "antigravity-acp", "conversations");
+      // Also a scan folder of its own, which the reader walks.
+      const denied = "antigravity";
+      yield* Effect.promise(() => writeAntigravityStep(historyIn("own")));
+      yield* Effect.promise(() => writeAntigravityStep(historyIn(denied)));
+      // A denied folder whose history lives on another disk.
+      const elsewhere = NodePath.join(home, "elsewhere");
+      yield* Effect.promise(async () => {
+        await writeAntigravityStep(elsewhere);
+        await NodeFSP.mkdir(NodePath.dirname(historyIn("linked")), { recursive: true });
+        await NodeFSP.symlink(elsewhere, historyIn("linked"), "junction");
+      });
+      const instance = (name: string, usageAccess: "allowed" | "denied") => ({
+        driver: ProviderDriverKind.make("antigravity"),
+        usageAccess,
+        config: { homePath: NodePath.join(home, name) },
+      });
+      const configured = {
+        ...settings,
+        providerInstances: {
+          ...settings.providerInstances,
+          [ProviderInstanceId.make("antigravity-own")]: instance("own", "allowed"),
+          [ProviderInstanceId.make("antigravity-private")]: instance(denied, "denied"),
+          [ProviderInstanceId.make("antigravity-linked")]: instance("linked", "denied"),
+          [ProviderInstanceId.make("antigravity-linked-2")]: instance("linked", "allowed"),
+          // The same folder as the denied instance, reached another way.
+          [ProviderInstanceId.make("antigravity-shared")]: instance(`own/../${denied}`, "allowed"),
+        },
+      };
+      yield* Effect.gen(function* () {
+        const summary = yield* (yield* UsageService.make).readSummary(WINDOW);
+        assert.deepEqual(
+          summary.buckets
+            .filter((bucket) => bucket.provider === "antigravity")
+            .map((bucket) => [bucket.sourcePath, bucket.totals.outputTokens]),
+          [[yield* Effect.promise(() => NodeFSP.realpath(historyIn("own"))), 7]],
+        );
+        for (const unread of [historyIn(denied), elsewhere]) {
+          assert.notInclude(
+            summary.sources.map((source) => source.fingerprint.resolvedHomePath),
+            yield* Effect.promise(() => NodeFSP.realpath(unread)),
+          );
+        }
+      }).pipe(
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-antigravity-home-test",
+            home,
+            settings: configured,
+          }),
+        ),
+      );
+    }),
+  );
+
   it.effect(
     "does not count a denied Antigravity instance's T3-managed profile beside an allowed one",
     () =>

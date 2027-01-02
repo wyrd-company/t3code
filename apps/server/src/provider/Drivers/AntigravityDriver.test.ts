@@ -172,7 +172,11 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
   );
   const requestLog = path.join(root, "requests.jsonl");
-  const directories = yield* resolveAntigravityInstanceDirectories(config.stateDir, instanceId);
+  const directories = yield* resolveAntigravityInstanceDirectories(
+    config.stateDir,
+    instanceId,
+    options.config?.homePath,
+  );
   const profileDirectory = directories.profile;
   // Ends with the vendor CLI folder, so the driver appends nothing whatever the host PATH holds.
   const instancePath = `${path.join(root, "instance-bin")}:${baseEnv.PATH ?? ""}:${baseEnv.HOME?.trim() || (yield* HostProcess.HomeDirectory)}/.local/bin`;
@@ -432,6 +436,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     fs,
     path,
     profileDirectory,
+    managedProfile: directories.managedProfile,
     instancePath,
     first,
     second,
@@ -595,6 +600,68 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
             session: { notices: {}, compaction: {} },
             elicitation: { form: {} },
           },
+        ]);
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "runs agy in the instance's own home and keeps T3 files out of it",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const homePath = yield* fs.makeTempDirectoryScoped({ prefix: "t3-antigravity-home-" });
+        // In T3's own profile, startup and the usage probe delete these.
+        const userFiles = [
+          path.join(homePath, "antigravity-acp", "tmp", "mine.txt"),
+          path.join(
+            homePath,
+            "usage-home",
+            ".gemini",
+            "antigravity-cli",
+            "antigravity-oauth-token",
+          ),
+        ];
+        for (const file of userFiles) {
+          yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+          yield* fs.writeFileString(file, "mine");
+        }
+        const h = yield* makeHarness({ config: { homePath } });
+        const threadId = ThreadId.make("thread-antigravity-home");
+        const modelSelection = { instanceId: h.instance.instanceId, model: "gemini-test-low" };
+        const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          cwd: yield* fs.makeTempDirectoryScoped({ prefix: "t3-ag-home-chat-" }),
+        });
+        const session = yield* h.instance.orchestrationAdapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-antigravity-home"),
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+        const logged = h.launches.find((candidate) => candidate.args.includes("--log-file"));
+        expect(logged?.args.slice(1, 3)).toEqual(["--gemini-dir", homePath]);
+        expect(logged?.profileDirectory).toBe(homePath);
+        expect(logged?.args.at(-1)?.startsWith(h.managedProfile)).toBe(true);
+        expect(yield* h.instance.snapshot.getSnapshot).toMatchObject({
+          auth: { status: "authenticated" },
+          supportsTextGeneration: false,
+        });
+        expect(yield* fs.exists(path.join(homePath, "antigravity-acp", "log"))).toBe(false);
+        // Signing out of another instance that reaches this home signs this one out too.
+        const sibling = yield* makeHarness({ config: { homePath: `${homePath}/.` } });
+        const separate = yield* makeHarness();
+        const binding = h.instance.auth?.credentialBinding;
+        expect(sibling.instance.auth?.credentialBinding).toEqual(binding);
+        expect(separate.instance.auth?.credentialBinding).not.toEqual(binding);
+        yield* h.instance.auth?.invalidate ?? Effect.void;
+        expect((yield* h.instance.snapshot.getSnapshot).auth.status).toBe("unauthenticated");
+        for (const file of userFiles) expect(yield* fs.readFileString(file)).toBe("mine");
+        expect((yield* fs.readDirectory(homePath)).toSorted()).toEqual([
+          "antigravity-acp",
+          "usage-home",
         ]);
       }),
   );
